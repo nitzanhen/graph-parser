@@ -1,14 +1,16 @@
 import networkx as nx
 import random
 import numpy as np
+import numpy.typing as npt
 import cv2 as cv
 import json
 from os import path
+import math
 
 image_dim = 512
 background   = (246, 249, 250)  # #FAF9F6
 vertex_color = (165, 110, 58)   # #3A6EA5
-edge_color   = (100, 178, 200)  # #A8B2C8
+edge_color   = (100, 178, 200)  # #C8B264
 
 vertex_radius = 8
 edge_thickness = 2
@@ -21,6 +23,9 @@ margin = 0.1
 
 data_path = './data/temp'
 
+RNG = np.random.Generator
+
+
 # Converts a point (x,y) in [0, 1] to a pixel in the image.
 def to_pixel(point) -> tuple[int, int]:
     return (
@@ -28,18 +33,18 @@ def to_pixel(point) -> tuple[int, int]:
         int(point[1] * image_dim),
     )
 
-def generate(seed: int):
-    rng = np.random.default_rng(seed)
-    def nx_seed() -> int:
-        return int(rng.integers(2 ** 32))
+def nx_seed(rng: RNG) -> int:
+    return int(rng.integers(2 ** 32))
 
-    n = rng.integers(3, 15)
-    m = rng.integers(n - 1, 2*n)
-    m = min(m, n * (n-1) // 2)
+# Creates a random graph
+def sample_graph(n: int, m: int, rng: RNG):
+    graph = nx.gnm_random_graph(n, m, seed=nx_seed(rng))
 
-    graph = nx.gnm_random_graph(n, m, seed=nx_seed())
+    return graph
+    
 
-    pos = nx.spring_layout(graph, seed=nx_seed())
+def layout_graph(graph, rng: RNG):
+    pos = nx.spring_layout(graph, seed=nx_seed(rng), method='energy')
     # pos = nx.forceatlas2_layout(graph, seed=nx_seed(), gravity=5)
     # pos = nx.rescale_layout_dict(pos, 1)
 
@@ -47,7 +52,7 @@ def generate(seed: int):
     for node, p in pos.items():
         p = (p + 1) / 2
         p = margin + (1 - 2 * margin) * p
-        pos[node] = p.tolist()
+        pos[node] = p
 
     nx.set_node_attributes(
         graph, 
@@ -55,13 +60,78 @@ def generate(seed: int):
         'pos'
     )
 
-    with open(path.join(data_path, f'{seed}.json'), 'w', encoding='utf-8') as file:
-        file.write(json.dumps(
-            nx.readwrite.node_link_data(graph),
-            indent=4
-        ))
+NPVertex = npt.NDArray[np.float64]
+def distance_node_edge(node: NPVertex, edge: tuple[NPVertex, NPVertex]) -> float:
+    u,v = edge
+    d = v - u
+    t = np.inner(node - u, d) / np.inner(d, d)
+    t = np.clip(t, 0, 1)
+    proj = u + t * d
 
-    # Draw the graph
+    return np.linalg.norm(node - proj)
+    
+# Checks whether the line segment between two nodes u,v intersects any other nodes.
+# "Intersection" here is not strict, but rather means that the node is sufficiently close to the segment.
+def segment_intersects_nodes(u: str, v: str, graph) -> bool:
+    positions = nx.get_node_attributes(graph, 'pos')
+    x = positions[u]
+    y = positions[v]
+    for node_id in graph.nodes:
+        node = positions[node_id]
+        if node_id == u or node_id == v:
+            continue
+
+        dist = distance_node_edge(node, (x,y))
+        if dist < (vertex_radius + 1) / image_dim:
+            return True
+
+    return False
+            
+# Check that the graph is readable, and can't be sensibly interpreted in more than one way.
+def is_ambiguous(graph) -> bool:
+    positions = nx.get_node_attributes(graph, 'pos')
+
+    # Checks for nodes which are too close
+    for id1 in graph.nodes:
+        for id2 in graph.nodes:
+            if id1 == id2:
+                continue
+
+            node1 = positions[id1]
+            node2 = positions[id2]
+            if np.linalg.norm(node1 - node2) < 2 * (vertex_radius + 3) / image_dim:
+                return True
+
+    # Checks for nodes which are drawn over unrelated edges
+    for source, target in graph.edges:
+        if segment_intersects_nodes(source, target, graph):
+            return True
+
+    return False
+
+# Swaps some edges of the graph at random, 
+# to prevent the data from biasing towards "vertices are connected iff they're close"
+def swap_edges(graph, rng: RNG):
+    clear_non_edges = []
+    for (u, v) in nx.non_edges(graph):
+        if u != v and not segment_intersects_nodes(u, v, graph):
+            clear_non_edges.append((u,v))
+
+    k = round(rng.uniform(0, 0.7) * graph.number_of_edges())
+    k = min(k, len(clear_non_edges))
+
+    edges = list(graph.edges())
+    edges_to_remove = rng.choice(len(edges), size=k, replace=False)
+    edges_to_add = rng.choice(len(clear_non_edges), size=k, replace=False)
+
+    graph.remove_edges_from([edges[i] for i in edges_to_remove])
+    graph.add_edges_from([clear_non_edges[i] for i in edges_to_add])
+
+    return graph
+            
+
+# Draws the graph onto an image
+def render(graph):
     image = np.full((image_dim, image_dim, 3), background, np.uint8)
 
     for (v, u) in graph.edges:
@@ -75,9 +145,21 @@ def generate(seed: int):
     # cv.imshow('image', image)
     # cv.waitKey(0)
 
+    return image
+
+
+def save(graph, image, seed):
+    with open(path.join(data_path, f'{seed}.json'), 'w', encoding='utf-8') as file:
+        positions = {
+            id: pos.tolist() for id, pos in nx.get_node_attributes(graph, 'pos').items()
+        }
+        nx.set_node_attributes(graph, positions, 'pos')
+        file.write(json.dumps(
+            nx.readwrite.node_link_data(graph),
+            indent=4
+        ))
+
     cv.imwrite(path.join(data_path, f'{seed}.png'), image)
-
-
 
 def overlay(seed: int):
     graph = None
@@ -110,7 +192,26 @@ def overlay(seed: int):
     cv.imwrite(path.join(data_path, f'{seed}-overlay.png'), image)
 
 if __name__ == '__main__':
-    for _ in range(20):
-        seed = random.randrange(2**32 - 1)
-        generate(seed)
+    for seed in range(40):
+        # seed = random.randrange(2**32 - 1)
+        rng = np.random.default_rng(seed)
+        n = int(rng.integers(4, 15))
+        m = int(rng.integers(n - 1, 2*n))
+        m = min(m, n * (n-1) // 2)
+        graph = None
+        for _ in range(50):
+            graph = sample_graph(n, m, rng)
+            layout_graph(graph, rng)
+            if not is_ambiguous(graph):
+                break
+        else:
+            raise Exception('max retries')
+        
+        swap_edges(graph, rng)
+        assert graph.number_of_edges() == m
+        assert not is_ambiguous(graph)
+
+        image = render(graph)
+        save(graph, image, seed)
+
         overlay(seed)
