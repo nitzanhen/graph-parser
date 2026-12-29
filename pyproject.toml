@@ -1,0 +1,22 @@
+[project]
+name = "graph-parser"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Nitzan Hen", email = "code@nitzanhen.net" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "networkx>=3.7",
+    "numpy>=2.5.5",
+    "opencv-python>=5.1.0.95",
+]
+
+[project.scripts]
+graph-parser = "graph_parser:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
