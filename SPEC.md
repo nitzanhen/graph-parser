@@ -82,16 +82,18 @@ On 4 synthetic images with photo-like effects, step 1 made no mistakes. It is un
 
 ### Base graphs
 
-- **Catalogue:** one list in code, easy to extend, without isomorphic duplicates. Cycles, paths, stars, wheels, grids, complete graphs up to 8 vertices, complete bipartite graphs, all trees with 5 to 8 vertices, Petersen, cube, octahedron, icosahedron.
-- **Random**, with 4 to 14 vertices: trees, bipartite graphs, and `G(n, m)` with m from n-1 to 2n-1, capped at n(n-1)/2.
+- **Catalogue:** one list in code, easy to extend, without isomorphic duplicates. Cycles, paths, stars, wheels, grids, complete graphs up to 8 vertices, complete bipartite graphs, all trees with 5 to 8 vertices, Petersen, cube, octahedron, icosahedron. Families without a stated limit stop at 15 vertices, and complete bipartite graphs at 10. That makes 117 graphs, of which 61 are trees, counting paths and stars.
+- **Random**, with 4 to 14 vertices: trees, bipartite graphs, and `G(n, m)` with m from n-1 to 2n-1, capped at n(n-1)/2. Bipartite graphs get the same number of edges, capped at the number of possible ones, and the smaller part of the bipartition has between a third and half of the vertices, but at least 2.
 
 The size of a dataset is set by counts: `copies` drawings of each catalogue graph, plus a number of random graphs of each kind. Print the resulting mix.
 
-About a fifth of the catalogue is used only for testing. Otherwise a model could learn to recognise, say, the Petersen graph and fill in its edges from memory, and the test would not notice.
+About 10 catalogue graphs are used only for testing. Otherwise a model could learn to recognise, say, the Petersen graph and fill in its edges from memory, and the test would not notice. They are picked by hand among the larger graphs that are not trees, such as Petersen, the cube, and a few wheels and grids. Holding out trees or small graphs would achieve little, because the random graphs produce the same ones. The list must be fixed before the first training set is made.
 
 ### Layouts
 
 One is chosen at random for each attempt: spring (`method="energy"`), Kamada-Kawai, circular with shuffled vertex order, bipartite (bipartite graphs only), BFS (connected graphs only), or random positions with a minimum spacing. Vertices keep a margin of 10% of the image on each side.
+
+The bipartite and BFS layouts put the vertices in rows or in columns, with equal probability. Random positions are at least 1/sqrt(n) times half the width of the usable area apart.
 
 Layouts are not rotated, flipped or disturbed. Some drawings look very regular as a result, and the same is expected of real ones.
 
@@ -121,7 +123,7 @@ These always vary from image to image:
 - vertex radius, 6 to 14 px
 - line thickness, 2 to 4 px
 - outlined or filled vertices
-- ink colours of vertices and edges
+- ink colours of vertices and edges: black, blue, red, green or pencil grey, each slightly varied. In 70% of the images, vertices and edges have the same colour
 - the pen: ballpoint, pencil or marker, with width and darkness that change along each stroke, and dots that may be filled by scribbling
 
 **Wobble** turns the edge from p to q into a cubic Bezier curve. With d = q - p and N = d rotated by 90 degrees (same length as d), its control points are p + d/3 + aN and p + 2d/3 + bN, where a and b are drawn per edge from [-w, w]. The curve strays from the straight line by at most 0.75w times the edge length. Its shape depends on the direction of the edge, so always build it from the smaller vertex id to the larger.
@@ -134,6 +136,8 @@ A drawing is rejected only if **the answer cannot be uniquely determined from it
 - The centres of two vertices are at least the sum of their radii plus 6 px apart, so that an edge between them stays visible.
 - Every edge, as drawn, stays at least radius + thickness/2 from the centre of every other vertex. Near-touches are valuable training examples, so do not widen this margin without a reason.
 - Each end of an edge is clearly closest to its own vertex.
+
+Two unrelated edges that cross at a very small angle could be read with their ends exchanged. No rule is needed against this so far: with swaps and wobble, only 0.15% of the images have a crossing below 10 degrees, and the worst of 2,736 images could still be traced by eye.
 
 For stretched vertices, use the largest radius. Review these rules by eye whenever an effect is added that could hide the answer.
 
@@ -153,6 +157,8 @@ They make a drawing look like a photo of a real page, using ordinary image-proce
 
 - **Paper:** plain, ruled or squared, drawn by code. Its lines look like edges, which makes them important. The paper colour is random, with a minimum contrast to the ink.
 - **Camera:** perspective, page borders and the table behind them, uneven light, colour cast, blur, noise, JPEG artefacts. No vertex may leave the image.
+- **Colour filters:** in some images, a filter over the whole finished image, paper and ink alike: a shift of hue, a change of saturation (down to grey), brightness or contrast. The model should be indifferent to the colours of the background as well as the ink. The ink must stay readable. The probabilities and strengths are still open.
+- **Rotation and mirroring during training:** turn the ink by a multiple of 90 degrees and mirror it at random, which gives 8 versions of each drawing without cutting anything off. Do this before the paper is added, and stop mirroring once the images contain labels. As with perspective, `pos` must be transformed too.
 - **Cast shadows:** in some images, a shadow with a visible edge, like that of a hand or phone. Its edge can look like a drawn line. Multiply the light by a factor below 1 inside a random polygon with blurred edges. Suggested values *(proposed)*: probability 0.3, factor 0.5 to 0.85, edge blur 2 to 15 px. The ink must stay readable inside the shadow.
 - **Photographed backgrounds:** whiteboards and blackboards, and blank pages if the drawn paper proves not good enough. They already contain real light and noise, so add little or none. On a blackboard the ink must be light, with a grainy, chalk-like stroke. Keep some backgrounds for testing only.
 - **Clean images:** a share of the images has a plain background and no camera effects.
@@ -185,6 +191,7 @@ Asserts cannot tell whether an image matches its answer. After each change to th
 ### Code layout
 
 In `src/graph_parser/generator/`:
+- `drawing.py`: the data passed between the stages, `Style` and `Drawing`
 - `catalogue.py`: base graph list, random graphs
 - `layout.py`: vertex positions and the readability checks (geometry only)
 - `effects.py`: edge swaps, edge effects, vertex effects
@@ -214,6 +221,8 @@ All models are scored by the same code, on the same test sets.
 - *Real photos.*
 
 ### How to read the results
+
+**Ideal goal, for all models:** at least 90% of the graphs exactly right, on synthetic images. A user of a finished product would expect the same on real photos. This is a direction to work towards, not a condition for moving on to the next step: the expected ranges below are lower for most models.
 
 **Expected range** *(proposed)*. These are guesses made before any model was built, to help notice when something is off. Each cell gives edge F1, then the share of exactly correct graphs, for models trained only on synthetic images.
 
@@ -247,11 +256,25 @@ B is expected to do best at this scale, because it is told that an edge lies alo
 
 **Training D and E** takes far more than B: a guess is hundreds of thousands of synthetic images and several days on one GPU, against 10,000 to 30,000 images and a few hours. Ways to reduce it *(proposed)*: reuse B's trained backbone, use a faster-learning variant such as Deformable DETR, and start with graphs of 4 to 6 vertices. Training on 5,000, 20,000 and 80,000 images and comparing the scores shows whether more data would help.
 
+**Getting D and E towards the ideal goal** *(proposed)*, in the order to try:
+- Give them high-resolution image features. DETR normally sees the image at 1/32 of its size, where a whole vertex is smaller than one cell.
+- In D, let the part that predicts edges look at the image between the two vertices, as B does, instead of only at the two slots.
+- Only then add data. The error usually falls slowly, as a small power of the number of images, so data alone is an expensive way to remove errors.
+
+**Starting from trained models** *(proposed)*. To be decided when each model is reached:
+- D: a detector of the DETR family that was already trained on photos, with its output for object classes replaced and the edge prediction added. Only the edge prediction then starts from zero.
+- E: an open vision-language model, fine-tuned on our images. Whether this replaces training E from scratch or is compared with it is open. It needs a rented GPU.
+
+**Making E's mistakes less costly** *(proposed)*. E writes each token based on the ones before it, so an early mistake can cause others. Options:
+- List the neighbours of every vertex, so that each edge appears twice. Every step then decides less, and an edge that appears only once is a sign of a mistake.
+- Put deliberate mistakes into the sequences that E is trained on.
+- Train a second pass that receives the image and a draft answer, and corrects it. The generator can supply the faulty drafts.
+
 There is no model C: segmentation followed by tracing was considered and dropped.
 
 ## 6. Order of work
 
-1. **Generator, basic version:** the whole path from base graph to saved ink and answer, with plain dots, wobble as the only drawing effect, the generation loop and the overlays. It replaces `generator.py`, whose structure and results need not be preserved. Delete that file, since its name clashes with the new `generator/` folder.
+1. **Generator, basic version:** the whole path from base graph to saved ink and answer, with plain dots, edge swaps, wobble as the only effect on the shape of edges, the generation loop and the overlays.
 2. **Generator, all other drawing effects.** The user collects the 10 early real drawings around this time, to compare them with.
 3. **Generator, photo effects,** and the preview. `prototypes/photo_effects.py` can then be deleted. The user also takes photos of blank pages and of empty boards.
 4. **Metrics,** tested on small hand-made cases.
